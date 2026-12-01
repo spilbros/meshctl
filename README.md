@@ -1,21 +1,12 @@
-# Meshctl
+# meshctl
 
-Self-hosted [Headscale](https://github.com/juanfont/headscale) control server (open-source Tailscale-compatible coordination server), fully containerized behind Caddy with automatic TLS. Spin up your own mesh VPN coordination server in three commands.
+Self-hosted [Headscale](https://github.com/juanfont/headscale) control server (an open-source, Tailscale-compatible coordination server) running behind Caddy with automatic TLS, plus `meshctl`, a small bash control panel for everyday node management.
 
-```bash
-git clone https://github.com/<your-username>/headscale-dockerized.git
-cd headscale-dockerized
-cp .env.example .env   # edit domain + base settings
-docker compose up -d
-```
-
-That's it — Caddy issues a Let's Encrypt certificate automatically, headscale comes up behind it, and you're ready to register nodes.
+> **Status: MVP, intentionally feature-complete for my use.** It runs the mesh network of my homelab (VPS + two personal machines). Known limitations are listed [below](#known-limitations).
 
 ## Why this exists
 
-Tailscale's hosted coordination server is great, but it means trusting a third party with your device graph and DNS. Headscale is a self-hosted, open-source reimplementation of that same control plane — same client, same protocol, your own infrastructure. This repo packages it the way I wanted it for my own homelab: reproducible, documented, and copy-pasteable onto any VPS.
-
-This is a companion project to [`gitea-dockerized`](#) — same philosophy: rootless/minimal containers, Caddy as the single TLS entrypoint, one `.env` to configure, no manual server-side setup.
+Tailscale's hosted coordination server works well, but it means trusting a third party with your device graph and DNS. Headscale reimplements the same control plane (same clients, same protocol) on your own infrastructure. This repo packages it the way I wanted for my homelab: reproducible, configured from one `.env` file, and easy to copy onto any VPS.
 
 ## Architecture
 
@@ -30,97 +21,110 @@ Internet
        │ reverse_proxy (internal docker network)
        ▼
 ┌─────────────┐
-│  headscale  │  ← control plane (gRPC + HTTP API)
+│  headscale  │  ← control plane
 └─────────────┘
        │
        ▼
-   sqlite volume (node registry, keys, ACL state)
+   sqlite volume (node registry, keys)
 ```
 
-Headscale never exposes a port directly to the host — all traffic terminates TLS at Caddy and is proxied internally over the docker network.
+Headscale never publishes a port on the host. All traffic terminates TLS at Caddy and is proxied over the internal docker network.
 
 ## Stack
 
-|Component|Role|
+| Component | Role |
 |---|---|
-|`headscale/headscale`|Coordination server (Tailscale-compatible control plane)|
-|`caddy:2-alpine`|Reverse proxy + automatic TLS termination|
-|sqlite (volume)|Node registry, auth keys, ACL policy state|
+| `headscale/headscale:0.29.1` | Coordination server (Tailscale-compatible control plane) |
+| `caddy:2.11.4` | Reverse proxy + automatic TLS |
+| sqlite (volume) | Node registry and keys |
+| `meshctl` | Bash control panel: stack lifecycle and node onboarding |
+
+Image versions are pinned on purpose, so a redeploy never silently pulls a new major version.
 
 ## Getting started
 
 ### 1. Prerequisites
 
-- A domain (or subdomain) pointing at your server's IP — **DNS-only / no CDN proxying** (Cloudflare orange-cloud breaks the gRPC traffic headscale needs)
-- Docker + Docker Compose installed
-- Port 443 open on the host
+- A domain (or subdomain) pointing at your server, **DNS-only, no CDN proxying** (Cloudflare's orange cloud breaks the long-lived connections headscale needs)
+- Docker + Docker Compose
+- Ports 80 and 443 open on the host (80 is used for the ACME challenge and the HTTP→HTTPS redirect)
 
 ### 2. Configure
 
 ```bash
+git clone https://github.com/spilbros/meshctl.git
+cd meshctl
 cp .env.example .env
 ```
 
 Edit `.env`:
 
 ```env
-MESH_DOMAIN=mesh.example.com   # your control-plane domain
+MESH_DOMAIN=mesh.example.com   # control-plane domain
 MESH_HTTP_PORT=80              # host ports Caddy publishes
 MESH_HTTPS_PORT=443
 MESH_BASE_DOMAIN=home.arpa     # MagicDNS suffix for node hostnames
 ```
 
-### 3. Launch
+`MESH_BASE_DOMAIN` must differ from `MESH_DOMAIN` and must not be its parent, otherwise headscale refuses to start. Everything else lives in `headscale/config.yaml`.
+
+### 3. Run the control panel
 
 ```bash
-docker compose up -d
+./meshctl
 ```
 
-### 4. Create a user and register your first node
-
-```bash
-docker exec headscale headscale users create myuser
-docker exec headscale headscale preauthkeys create --user myuser --expiration 1h
+```
+meshctl — headscale control panel
+==================================
+1) Start stack (up)
+2) Stop stack (down)
+3) Add node (preauth key)
+4) List nodes
+5) Remove node
+6) Status
+7) Exit
 ```
 
-On the client device:
+**Add node** creates the headscale user if it doesn't exist yet, generates a preauth key with the expiration you choose (default `1h`) and prints a ready-to-paste command for the new device:
 
 ```bash
 tailscale up --login-server=https://mesh.example.com --authkey=<key>
 ```
 
-## Features
+`meshctl` works from any directory and needs nothing beyond bash and docker compose (no `jq`).
 
-- [ ] One-command deploy via `docker compose up`
-- [ ] Automatic TLS — zero manual certificate handling
-- [ ] No exposed headscale port — Caddy is the only public surface
-- [ ] **ACL / tagging scheme** — least-privilege access between nodes (e.g. personal devices vs. always-on server), deny-by-default policy in `acl.yaml`
-- [ ] **Preauth key automation script** — one command to generate a key and print a ready-to-paste `tailscale up` command for onboarding new nodes
-- [ ] Embedded DERP relay configuration (optional, for NAT traversal without relying on public Tailscale DERP servers)
+You can still use the stack without `meshctl`: `docker compose up -d` and `docker compose exec headscale headscale ...`.
 
 ## Project structure
 
 ```
-headscale-dockerized/
-├── docker-compose.yml
-├── .env.example
-├── headscale/
-│   ├── config.yaml
-│   └── acl.yaml
+meshctl/
+├── compose.yaml          # headscale + caddy
+├── .env.example          # deployment settings (copy to .env)
+├── meshctl               # bash control panel
 ├── caddy/
 │   └── Caddyfile
-├── scripts/
-│   └── new-node.sh        # preauth key + onboarding command generator
-├── README.md
-└── .gitignore
+└── headscale/
+    ├── config.yaml
+    └── acl.yml
 ```
+
+A host-specific `compose.override.yaml` (gitignored) is picked up automatically, e.g. to run headscale behind an existing reverse proxy instead of the bundled Caddy.
 
 ## Security notes
 
-- Tagging and ACLs enforce deny-by-default access between nodes — an always-on internet-facing server doesn't get blanket trust just because it's on the same mesh as personal devices.
-- Headscale's database (sqlite volume) holds node keys and registry state — back it up before any reinstall.
-- No ports other than 443 need to be open on the host.
+- Caddy is the only public surface; headscale publishes no host ports.
+- `.env` is gitignored.
+- The sqlite volume (`headscale_data`) holds node keys and registry state. Back it up before any reinstall.
+
+## Known limitations
+
+- **ACL is allow-all.** `headscale/acl.yml` lets every node reach every other node. That's acceptable for a mesh of my own devices, but before adding devices you don't fully trust, replace it with a deny-by-default, tag-based policy.
+- No built-in backup/restore. Back up the `headscale_data` volume manually.
+- Uses the public Tailscale DERP relays. The embedded DERP server is disabled.
+- `meshctl` is interactive only (numbered menu, no subcommands), so it isn't meant for scripting.
 
 ## License
 
-MIT
+[MIT](LICENSE)

@@ -3,8 +3,7 @@
 # meshctl — MVP control panel for the headscale + caddy mesh stack.
 #
 # Plain bash, numbered menu (no arguments, no external deps beyond
-# docker/docker compose). See CLAUDE.md "Интерфейс meshctl" for the
-# planned gum and subcommand stages — do not add them here yet.
+# docker/docker compose).
 
 set -uo pipefail
 
@@ -31,8 +30,7 @@ hs() {
 # headscale's -u/--user flags on preauthkeys take a numeric user ID,
 # not a name, and there's no "get user by name" subcommand — so we
 # scrape `users list --output json` by hand (id line always precedes
-# name line per user object; no jq dependency on purpose, see
-# CLAUDE.md "Интерфейс meshctl").
+# name line per user object; no jq dependency on purpose).
 user_id_by_name() {
     local user="$1" id="" name=""
     while IFS= read -r line; do

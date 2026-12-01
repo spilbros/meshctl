@@ -1,5 +1,5 @@
-// headscale/acl.yaml — TEMPORARY stub, allow-all for stage 0 testing
-// TODO(stage 2): replace with deny-by-default + tag-based ACL
+// headscale/acl.yml — allow-all policy (known limitation, see README)
+// Replace with a deny-by-default, tag-based policy before adding untrusted devices.
 {
   "acls": [
     {
